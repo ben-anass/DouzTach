@@ -11,6 +11,27 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addDirectConversationMember = `-- name: AddDirectConversationMember :exec
+INSERT INTO direct_conversation_members (
+    conversation_id,
+    user_id
+)
+VALUES (
+    $1, $2
+)
+ON CONFLICT (conversation_id, user_id) DO NOTHING
+`
+
+type AddDirectConversationMemberParams struct {
+	ConversationID pgtype.UUID `json:"conversation_id"`
+	UserID         pgtype.UUID `json:"user_id"`
+}
+
+func (q *Queries) AddDirectConversationMember(ctx context.Context, arg AddDirectConversationMemberParams) error {
+	_, err := q.db.Exec(ctx, addDirectConversationMember, arg.ConversationID, arg.UserID)
+	return err
+}
+
 const createActivityLog = `-- name: CreateActivityLog :one
 INSERT INTO activity_logs (
     actor_user_id,
@@ -164,6 +185,72 @@ func (q *Queries) CreateChatMessage(ctx context.Context, arg CreateChatMessagePa
 	return i, err
 }
 
+const createDirectConversation = `-- name: CreateDirectConversation :one
+INSERT INTO direct_conversations (
+    workspace_id
+)
+VALUES (
+    $1
+)
+RETURNING
+    id,
+    workspace_id,
+    created_at,
+    updated_at
+`
+
+func (q *Queries) CreateDirectConversation(ctx context.Context, workspaceID pgtype.UUID) (DirectConversation, error) {
+	row := q.db.QueryRow(ctx, createDirectConversation, workspaceID)
+	var i DirectConversation
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const createDirectMessage = `-- name: CreateDirectMessage :one
+INSERT INTO direct_messages (
+    conversation_id,
+    sender_id,
+    content
+)
+VALUES (
+    $1, $2, $3
+)
+RETURNING
+    id,
+    conversation_id,
+    sender_id,
+    content,
+    created_at,
+    updated_at,
+    deleted_at
+`
+
+type CreateDirectMessageParams struct {
+	ConversationID pgtype.UUID `json:"conversation_id"`
+	SenderID       pgtype.UUID `json:"sender_id"`
+	Content        string      `json:"content"`
+}
+
+func (q *Queries) CreateDirectMessage(ctx context.Context, arg CreateDirectMessageParams) (DirectMessage, error) {
+	row := q.db.QueryRow(ctx, createDirectMessage, arg.ConversationID, arg.SenderID, arg.Content)
+	var i DirectMessage
+	err := row.Scan(
+		&i.ID,
+		&i.ConversationID,
+		&i.SenderID,
+		&i.Content,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
 const createNotification = `-- name: CreateNotification :one
 INSERT INTO notifications (
     recipient_user_id,
@@ -216,6 +303,47 @@ func (q *Queries) CreateNotification(ctx context.Context, arg CreateNotification
 	return i, err
 }
 
+const findDirectConversationBetweenUsers = `-- name: FindDirectConversationBetweenUsers :one
+SELECT
+    dc.id,
+    dc.workspace_id,
+    dc.created_at,
+    dc.updated_at
+FROM direct_conversations dc
+JOIN direct_conversation_members m1
+  ON m1.conversation_id = dc.id
+ AND m1.user_id = $1
+JOIN direct_conversation_members m2
+  ON m2.conversation_id = dc.id
+ AND m2.user_id = $2
+WHERE (
+    SELECT COUNT(*)
+    FROM direct_conversation_members m
+    WHERE m.conversation_id = dc.id
+) = 2
+  AND dc.workspace_id IS NOT DISTINCT FROM $3
+ORDER BY dc.created_at ASC
+LIMIT 1
+`
+
+type FindDirectConversationBetweenUsersParams struct {
+	UserA       pgtype.UUID `json:"user_a"`
+	UserB       pgtype.UUID `json:"user_b"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+func (q *Queries) FindDirectConversationBetweenUsers(ctx context.Context, arg FindDirectConversationBetweenUsersParams) (DirectConversation, error) {
+	row := q.db.QueryRow(ctx, findDirectConversationBetweenUsers, arg.UserA, arg.UserB, arg.WorkspaceID)
+	var i DirectConversation
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getChatChannel = `-- name: GetChatChannel :one
 SELECT
     id,
@@ -246,6 +374,84 @@ func (q *Queries) GetChatChannel(ctx context.Context, arg GetChatChannelParams) 
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const getDirectConversation = `-- name: GetDirectConversation :one
+SELECT
+    id,
+    workspace_id,
+    created_at,
+    updated_at
+FROM direct_conversations
+WHERE id = $1
+`
+
+func (q *Queries) GetDirectConversation(ctx context.Context, id pgtype.UUID) (DirectConversation, error) {
+	row := q.db.QueryRow(ctx, getDirectConversation, id)
+	var i DirectConversation
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getDirectMessage = `-- name: GetDirectMessage :one
+SELECT
+    id,
+    conversation_id,
+    sender_id,
+    content,
+    created_at,
+    updated_at,
+    deleted_at
+FROM direct_messages
+WHERE id = $1
+  AND conversation_id = $2
+  AND deleted_at IS NULL
+`
+
+type GetDirectMessageParams struct {
+	ID             pgtype.UUID `json:"id"`
+	ConversationID pgtype.UUID `json:"conversation_id"`
+}
+
+func (q *Queries) GetDirectMessage(ctx context.Context, arg GetDirectMessageParams) (DirectMessage, error) {
+	row := q.db.QueryRow(ctx, getDirectMessage, arg.ID, arg.ConversationID)
+	var i DirectMessage
+	err := row.Scan(
+		&i.ID,
+		&i.ConversationID,
+		&i.SenderID,
+		&i.Content,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const isDirectConversationMember = `-- name: IsDirectConversationMember :one
+SELECT EXISTS (
+    SELECT 1
+    FROM direct_conversation_members
+    WHERE conversation_id = $1
+      AND user_id = $2
+)
+`
+
+type IsDirectConversationMemberParams struct {
+	ConversationID pgtype.UUID `json:"conversation_id"`
+	UserID         pgtype.UUID `json:"user_id"`
+}
+
+func (q *Queries) IsDirectConversationMember(ctx context.Context, arg IsDirectConversationMemberParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isDirectConversationMember, arg.ConversationID, arg.UserID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const isWorkspaceNotificationRecipient = `-- name: IsWorkspaceNotificationRecipient :one
@@ -429,6 +635,165 @@ func (q *Queries) ListChatChannels(ctx context.Context, workspaceID pgtype.UUID)
 	return items, nil
 }
 
+const listDirectConversationMembers = `-- name: ListDirectConversationMembers :many
+SELECT
+    dcm.conversation_id,
+    dcm.user_id,
+    dcm.last_read_at,
+    dcm.created_at,
+    u.username,
+    u.nickname,
+    u.email
+FROM direct_conversation_members dcm
+JOIN users u ON u.id = dcm.user_id
+WHERE dcm.conversation_id = $1
+ORDER BY dcm.created_at ASC
+`
+
+type ListDirectConversationMembersRow struct {
+	ConversationID pgtype.UUID        `json:"conversation_id"`
+	UserID         pgtype.UUID        `json:"user_id"`
+	LastReadAt     pgtype.Timestamptz `json:"last_read_at"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	Username       string             `json:"username"`
+	Nickname       string             `json:"nickname"`
+	Email          string             `json:"email"`
+}
+
+func (q *Queries) ListDirectConversationMembers(ctx context.Context, conversationID pgtype.UUID) ([]ListDirectConversationMembersRow, error) {
+	rows, err := q.db.Query(ctx, listDirectConversationMembers, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDirectConversationMembersRow
+	for rows.Next() {
+		var i ListDirectConversationMembersRow
+		if err := rows.Scan(
+			&i.ConversationID,
+			&i.UserID,
+			&i.LastReadAt,
+			&i.CreatedAt,
+			&i.Username,
+			&i.Nickname,
+			&i.Email,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDirectConversationsForUser = `-- name: ListDirectConversationsForUser :many
+SELECT
+    dc.id,
+    dc.workspace_id,
+    dc.created_at,
+    dc.updated_at
+FROM direct_conversations dc
+JOIN direct_conversation_members dcm
+  ON dcm.conversation_id = dc.id
+WHERE dcm.user_id = $1
+ORDER BY dc.updated_at DESC, dc.id DESC
+`
+
+func (q *Queries) ListDirectConversationsForUser(ctx context.Context, userID pgtype.UUID) ([]DirectConversation, error) {
+	rows, err := q.db.Query(ctx, listDirectConversationsForUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DirectConversation
+	for rows.Next() {
+		var i DirectConversation
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDirectMessages = `-- name: ListDirectMessages :many
+SELECT
+    dm.id,
+    dm.conversation_id,
+    dm.sender_id,
+    dm.content,
+    dm.created_at,
+    dm.updated_at,
+    dm.deleted_at,
+    u.username,
+    u.nickname
+FROM direct_messages dm
+JOIN users u ON u.id = dm.sender_id
+WHERE dm.conversation_id = $1
+  AND dm.deleted_at IS NULL
+ORDER BY dm.created_at DESC, dm.id DESC
+LIMIT $3
+OFFSET $2
+`
+
+type ListDirectMessagesParams struct {
+	ConversationID pgtype.UUID `json:"conversation_id"`
+	PageOffset     int32       `json:"page_offset"`
+	PageSize       int32       `json:"page_size"`
+}
+
+type ListDirectMessagesRow struct {
+	ID             pgtype.UUID        `json:"id"`
+	ConversationID pgtype.UUID        `json:"conversation_id"`
+	SenderID       pgtype.UUID        `json:"sender_id"`
+	Content        string             `json:"content"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	DeletedAt      pgtype.Timestamptz `json:"deleted_at"`
+	Username       string             `json:"username"`
+	Nickname       string             `json:"nickname"`
+}
+
+func (q *Queries) ListDirectMessages(ctx context.Context, arg ListDirectMessagesParams) ([]ListDirectMessagesRow, error) {
+	rows, err := q.db.Query(ctx, listDirectMessages, arg.ConversationID, arg.PageOffset, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDirectMessagesRow
+	for rows.Next() {
+		var i ListDirectMessagesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ConversationID,
+			&i.SenderID,
+			&i.Content,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.Username,
+			&i.Nickname,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNotificationsForUser = `-- name: ListNotificationsForUser :many
 SELECT
     id,
@@ -492,6 +857,36 @@ func (q *Queries) MarkAllNotificationsRead(ctx context.Context, recipientUserID 
 	return err
 }
 
+const markDirectConversationRead = `-- name: MarkDirectConversationRead :one
+UPDATE direct_conversation_members
+SET last_read_at = GREATEST(COALESCE(last_read_at, '-infinity'::timestamptz), $1::timestamptz)
+WHERE conversation_id = $2
+  AND user_id = $3
+RETURNING
+    conversation_id,
+    user_id,
+    last_read_at,
+    created_at
+`
+
+type MarkDirectConversationReadParams struct {
+	ReadAt         pgtype.Timestamptz `json:"read_at"`
+	ConversationID pgtype.UUID        `json:"conversation_id"`
+	UserID         pgtype.UUID        `json:"user_id"`
+}
+
+func (q *Queries) MarkDirectConversationRead(ctx context.Context, arg MarkDirectConversationReadParams) (DirectConversationMember, error) {
+	row := q.db.QueryRow(ctx, markDirectConversationRead, arg.ReadAt, arg.ConversationID, arg.UserID)
+	var i DirectConversationMember
+	err := row.Scan(
+		&i.ConversationID,
+		&i.UserID,
+		&i.LastReadAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const markNotificationRead = `-- name: MarkNotificationRead :one
 UPDATE notifications
 SET read_at = COALESCE(read_at, NOW())
@@ -527,4 +922,15 @@ func (q *Queries) MarkNotificationRead(ctx context.Context, arg MarkNotification
 		&i.ReadAt,
 	)
 	return i, err
+}
+
+const touchDirectConversation = `-- name: TouchDirectConversation :exec
+UPDATE direct_conversations
+SET updated_at = NOW()
+WHERE id = $1
+`
+
+func (q *Queries) TouchDirectConversation(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, touchDirectConversation, id)
+	return err
 }

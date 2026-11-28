@@ -118,6 +118,16 @@ func NewRouter(
 				r.Post("/workspaces/{workspaceID}/chat/channels/{channelID}/messages", chatHandler.SendMessage)
 				r.Get("/workspaces/{workspaceID}/chat/channels/{channelID}/messages", chatHandler.ListMessages)
 				r.Handle("/workspaces/{workspaceID}/chat/ws", chatHandler.WebSocketHandler())
+
+				// Direct Messaging
+				r.Post("/dm/conversations", chatHandler.OpenDirectConversation)
+				r.Get("/dm/conversations", chatHandler.ListDirectConversations)
+				r.Get("/dm/conversations/{conversationID}", chatHandler.GetDirectConversation)
+				r.Get("/dm/conversations/{conversationID}/members", chatHandler.ListDirectConversationMembers)
+				r.Get("/dm/conversations/{conversationID}/messages", chatHandler.ListDirectMessages)
+				r.Post("/dm/conversations/{conversationID}/messages", chatHandler.SendDirectMessage)
+				r.Post("/dm/conversations/{conversationID}/messages/{messageID}/read", chatHandler.MarkDirectMessageRead)
+				r.Handle("/dm/ws", chatHandler.DirectMessageWebSocketHandler())
 			}
 		})
 	})

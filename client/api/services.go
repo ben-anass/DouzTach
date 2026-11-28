@@ -174,6 +174,17 @@ type ChatService interface {
 	Send(ctx context.Context, workspaceID, channelID, body string) (*ChatMessage, error)
 }
 
+// DirectMessageService covers private 1:1 direct conversations and messages.
+type DirectMessageService interface {
+	Open(ctx context.Context, recipientUserID, workspaceID string) (*DirectConversation, error)
+	Conversations(ctx context.Context) ([]DirectConversation, error)
+	Get(ctx context.Context, conversationID string) (*DirectConversation, error)
+	Members(ctx context.Context, conversationID string) ([]DirectConversationMember, error)
+	Messages(ctx context.Context, conversationID string, limit, offset int) ([]DirectMessage, error)
+	Send(ctx context.Context, conversationID, body string) (*DirectMessage, error)
+	MarkRead(ctx context.Context, conversationID, messageID string) (*DirectConversationMember, error)
+}
+
 // ServiceStatus describes what the client knows about the backend connection.
 // ContractReady is false until a real service implementation is registered.
 type ServiceStatus struct {
@@ -205,15 +216,16 @@ func (s ServiceStatus) Summary() string {
 // Services bundles the client-side service interfaces. Commands and the TUI
 // depend on these interfaces rather than on concrete HTTP implementations.
 type Services struct {
-	Auth          AuthService
-	Workspaces    WorkspaceService
-	Tasks         TaskService
-	Epics         EpicService
-	UserStories   UserStoryService
-	Sprints       SprintService
-	Notifications NotificationService
-	Activity      ActivityService
-	Chat          ChatService
+	Auth           AuthService
+	Workspaces     WorkspaceService
+	Tasks          TaskService
+	Epics          EpicService
+	UserStories    UserStoryService
+	Sprints        SprintService
+	Notifications  NotificationService
+	Activity       ActivityService
+	Chat           ChatService
+	DirectMessages DirectMessageService
 
 	Client *Client
 	Status ServiceStatus
@@ -259,17 +271,18 @@ func newPendingServices(client *Client) Services {
 		status.Detail = ErrNotConfigured.Error()
 	}
 	return Services{
-		Auth:          pendingAuth{},
-		Workspaces:    pendingWorkspaces{},
-		Tasks:         pendingTasks{},
-		Epics:         pendingEpics{},
-		UserStories:   pendingUserStories{},
-		Sprints:       pendingSprints{},
-		Notifications: pendingNotifications{},
-		Activity:      pendingActivity{},
-		Chat:          pendingChat{},
-		Client:        client,
-		Status:        status,
+		Auth:           pendingAuth{},
+		Workspaces:     pendingWorkspaces{},
+		Tasks:          pendingTasks{},
+		Epics:          pendingEpics{},
+		UserStories:    pendingUserStories{},
+		Sprints:        pendingSprints{},
+		Notifications:  pendingNotifications{},
+		Activity:       pendingActivity{},
+		Chat:           pendingChat{},
+		DirectMessages: pendingDirectMessages{},
+		Client:         client,
+		Status:         status,
 	}
 }
 
@@ -509,6 +522,36 @@ func (pendingChat) Send(context.Context, string, string, string) (*ChatMessage, 
 	return nil, pendingError("send chat message")
 }
 
+type pendingDirectMessages struct{}
+
+func (pendingDirectMessages) Open(context.Context, string, string) (*DirectConversation, error) {
+	return nil, pendingError("open direct conversation")
+}
+
+func (pendingDirectMessages) Conversations(context.Context) ([]DirectConversation, error) {
+	return nil, pendingError("list direct conversations")
+}
+
+func (pendingDirectMessages) Get(context.Context, string) (*DirectConversation, error) {
+	return nil, pendingError("get direct conversation")
+}
+
+func (pendingDirectMessages) Members(context.Context, string) ([]DirectConversationMember, error) {
+	return nil, pendingError("list direct conversation members")
+}
+
+func (pendingDirectMessages) Messages(context.Context, string, int, int) ([]DirectMessage, error) {
+	return nil, pendingError("list direct messages")
+}
+
+func (pendingDirectMessages) Send(context.Context, string, string) (*DirectMessage, error) {
+	return nil, pendingError("send direct message")
+}
+
+func (pendingDirectMessages) MarkRead(context.Context, string, string) (*DirectConversationMember, error) {
+	return nil, pendingError("mark direct message read")
+}
+
 func pendingError(operation string) error {
 	return fmt.Errorf("%s: %w", operation, ErrContractPending)
 }
@@ -516,13 +559,14 @@ func pendingError(operation string) error {
 // Compile-time checks that the pending implementations satisfy every service
 // interface.
 var (
-	_ AuthService         = pendingAuth{}
-	_ WorkspaceService    = pendingWorkspaces{}
-	_ TaskService         = pendingTasks{}
-	_ EpicService         = pendingEpics{}
-	_ UserStoryService    = pendingUserStories{}
-	_ SprintService       = pendingSprints{}
-	_ NotificationService = pendingNotifications{}
-	_ ActivityService     = pendingActivity{}
-	_ ChatService         = pendingChat{}
+	_ AuthService          = pendingAuth{}
+	_ WorkspaceService     = pendingWorkspaces{}
+	_ TaskService          = pendingTasks{}
+	_ EpicService          = pendingEpics{}
+	_ UserStoryService     = pendingUserStories{}
+	_ SprintService        = pendingSprints{}
+	_ NotificationService  = pendingNotifications{}
+	_ ActivityService      = pendingActivity{}
+	_ ChatService          = pendingChat{}
+	_ DirectMessageService = pendingDirectMessages{}
 )

@@ -24,6 +24,7 @@ DouzTach aims to provide:
 - **Task Management** — Create, assign, and track tasks.
 - **Scrum Management** — Organize team workflows and activities.
 - **Real-time Communication** — Chat and live notifications.
+- **Direct Messaging** — Private 1:1 conversations, message history, read state, and WebSocket delivery.
 - **Terminal Interface** — Interact with the platform directly from the command line.
 
 *Features are planned and implemented progressively.*
@@ -181,6 +182,19 @@ In another terminal:
 go run ./cmd/client
 ```
 
+Useful CLI command groups include `workspace`, `task`, `epic`, `story`,
+`sprint`, `board`, `chat`, `dm`, `notifications`, `activity`, and `doctor`.
+Direct-message commands are:
+
+```bash
+douztech dm conversations
+douztech dm open <recipient-user-id>
+douztech dm members <conversation-id>
+douztech dm messages <conversation-id> --limit 50 --offset 0
+douztech dm send <conversation-id> --message "Hello"
+douztech dm read <conversation-id> <message-id>
+```
+
 ---
 
 ## 🌐 API
@@ -215,7 +229,7 @@ DouzTach uses PostgreSQL as its primary database.
 
 Versioned schema changes live in `migrations/`, with matching up/down SQL files. Query definitions live in `queries/` and are converted into type-safe Go code using sqlc. The Scrum service in `server/scrum/` provides workspace-scoped epic, user story, work-item, backlog, and sprint operations; mutations and their activity records are committed in the same database transaction. Deletes are soft deletes so history is retained. Sprint membership uses `sprint_stories` as its source of truth, and PostgreSQL enforces one active sprint per workspace.
 
-The collaboration services in `server/chat/`, `server/notifications/`, and `server/activity/` provide workspace-member-checked channel/message operations, notification creation and read tracking, and paginated activity feeds. Chat mutations and their activity records share a transaction. These are service/data-layer features; HTTP endpoints and live delivery still need to be integrated.
+The collaboration services in `server/chat/`, `server/notifications/`, and `server/activity/` provide workspace-member-checked channel/message operations, private direct conversations, notification creation and read tracking, and paginated activity feeds. HTTP endpoints and authenticated WebSocket delivery are exposed for workspace chat and direct messaging.
 
 Generate database code:
 

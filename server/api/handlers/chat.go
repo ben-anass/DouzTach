@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"github.com/ben-anass/DouzTach/internal/auth"
-	"github.com/ben-anass/DouzTach/internal/repository"
 	"github.com/ben-anass/DouzTach/server/activity"
 	"github.com/ben-anass/DouzTach/server/chat"
 	"github.com/go-chi/chi/v5"
@@ -213,7 +212,7 @@ func (hub *ChatHub) Unregister(channelID string, conn *websocket.Conn) {
 	}
 }
 
-func (hub *ChatHub) Broadcast(channelID string, msg repository.ChatMessage) {
+func (hub *ChatHub) Broadcast(channelID string, msg any) {
 	hub.mu.RLock()
 	subscribers := make([]*chatSubscriber, 0, len(hub.subscribers[channelID]))
 	for _, subscriber := range hub.subscribers[channelID] {

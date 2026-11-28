@@ -389,6 +389,35 @@ type ChatMessage struct {
 	CreatedAt  time.Time
 }
 
+// DirectConversation is a private 1:1 conversation between users.
+type DirectConversation struct {
+	ID          string    `json:"id"`
+	WorkspaceID string    `json:"workspace_id"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// DirectConversationMember is a participant in a direct conversation.
+type DirectConversationMember struct {
+	ConversationID string     `json:"conversation_id"`
+	UserID         string     `json:"user_id"`
+	Username       string     `json:"username"`
+	Nickname       string     `json:"nickname"`
+	Email          string     `json:"email"`
+	LastReadAt     *time.Time `json:"last_read_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+}
+
+// DirectMessage is a single message inside a direct conversation.
+type DirectMessage struct {
+	ID             string    `json:"id"`
+	ConversationID string    `json:"conversation_id"`
+	SenderID       string    `json:"sender_id"`
+	SenderName     string    `json:"sender_name"`
+	Body           string    `json:"content"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
 // TaskCounts summarises a task collection for the dashboard.
 type TaskCounts struct {
 	Total      int

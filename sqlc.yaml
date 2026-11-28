@@ -10,6 +10,9 @@ sql:
       - "migrations/004_create_collaboration_tables.up.sql"
       - "migrations/005_normalize_sprint_story_membership.up.sql"
       - "migrations/006_add_collaboration_pagination_indexes.up.sql"
+      - "migrations/007_update_users_schema.up.sql"
+      - "migrations/008_prevent_duplicate_pending_invitations.up.sql"
+      - "migrations/009_add_cancelled_invitation_status.up.sql"
     queries: "queries"
     gen:
       go:

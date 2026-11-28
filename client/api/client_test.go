@@ -130,6 +130,81 @@ func TestWorkspaceListDecodesRoleAndMemberCount(t *testing.T) {
 	}
 }
 
+func TestDirectMessageHTTPAdapter(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer dm-token" {
+			t.Errorf("Authorization = %q, want bearer token", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/dm/conversations":
+			var body map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode open conversation request: %v", err)
+			}
+			if body["recipient_user_id"] != "user-2" {
+				t.Errorf("recipient_user_id = %q, want user-2", body["recipient_user_id"])
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":"conversation-1","workspace_id":"workspace-1","created_at":"2026-11-26T20:00:00Z","updated_at":"2026-11-26T20:00:00Z"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/dm/conversations":
+			_, _ = w.Write([]byte(`[{"id":"conversation-1","workspace_id":"workspace-1","created_at":"2026-11-26T20:00:00Z","updated_at":"2026-11-26T20:00:00Z"}]`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/dm/conversations/conversation-1/messages":
+			var body map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode direct message request: %v", err)
+			}
+			if body["content"] != "hello" {
+				t.Errorf("content = %q, want hello", body["content"])
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"message-1","conversation_id":"conversation-1","sender_id":"user-1","sender_name":"alice","content":"hello","created_at":"2026-11-26T20:01:00Z"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/dm/conversations/conversation-1/messages":
+			_, _ = w.Write([]byte(`[{"id":"message-1","conversation_id":"conversation-1","sender_id":"user-1","sender_name":"alice","content":"hello","created_at":"2026-11-26T20:01:00Z"}]`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/dm/conversations/conversation-1/messages/message-1/read":
+			_, _ = w.Write([]byte(`{"conversation_id":"conversation-1","user_id":"user-2","last_read_at":"2026-11-26T20:02:00Z","created_at":"2026-11-26T20:00:00Z"}`))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	services, err := NewServices(server.URL, time.Second, func() string { return "dm-token" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := services.DirectMessages.Open(context.Background(), "user-2", "workspace-1")
+	if err != nil {
+		t.Fatalf("open direct conversation: %v", err)
+	}
+	if conversation.ID != "conversation-1" {
+		t.Fatalf("conversation ID = %q, want conversation-1", conversation.ID)
+	}
+	conversations, err := services.DirectMessages.Conversations(context.Background())
+	if err != nil || len(conversations) != 1 {
+		t.Fatalf("list conversations = %d, err = %v", len(conversations), err)
+	}
+	message, err := services.DirectMessages.Send(context.Background(), "conversation-1", "hello")
+	if err != nil {
+		t.Fatalf("send direct message: %v", err)
+	}
+	if message.Body != "hello" {
+		t.Fatalf("message body = %q, want hello", message.Body)
+	}
+	messages, err := services.DirectMessages.Messages(context.Background(), "conversation-1", 50, 0)
+	if err != nil || len(messages) != 1 {
+		t.Fatalf("list messages = %d, err = %v", len(messages), err)
+	}
+	member, err := services.DirectMessages.MarkRead(context.Background(), "conversation-1", "message-1")
+	if err != nil {
+		t.Fatalf("mark direct message read: %v", err)
+	}
+	if member.UserID != "user-2" {
+		t.Fatalf("read member user = %q, want user-2", member.UserID)
+	}
+}
+
 func TestHTTPServicesUseWorkspaceScopedRoutesAndBearerAuth(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != "Bearer integration-token" {

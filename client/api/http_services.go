@@ -1031,6 +1031,117 @@ func (s *httpChatService) Send(ctx context.Context, workspaceID, channelID, body
 	}, nil
 }
 
+// --- Direct messages ---
+
+type httpDirectMessageService struct {
+	client *Client
+}
+
+func (s *httpDirectMessageService) Open(ctx context.Context, recipientUserID, workspaceID string) (*DirectConversation, error) {
+	if strings.TrimSpace(recipientUserID) == "" {
+		return nil, errors.New("recipient user ID is required")
+	}
+	body := map[string]string{"recipient_user_id": recipientUserID}
+	if strings.TrimSpace(workspaceID) != "" {
+		body["workspace_id"] = workspaceID
+	}
+	var conversation DirectConversation
+	if err := s.client.Do(ctx, "POST", "/api/v1/dm/conversations", nil, body, &conversation); err != nil {
+		return nil, err
+	}
+	return &conversation, nil
+}
+
+func (s *httpDirectMessageService) Conversations(ctx context.Context) ([]DirectConversation, error) {
+	var conversations []DirectConversation
+	if err := s.client.Do(ctx, "GET", "/api/v1/dm/conversations", nil, nil, &conversations); err != nil {
+		return nil, err
+	}
+	if conversations == nil {
+		conversations = []DirectConversation{}
+	}
+	return conversations, nil
+}
+
+func (s *httpDirectMessageService) Get(ctx context.Context, conversationID string) (*DirectConversation, error) {
+	if strings.TrimSpace(conversationID) == "" {
+		return nil, errors.New("conversation ID is required")
+	}
+	var conversation DirectConversation
+	path := fmt.Sprintf("/api/v1/dm/conversations/%s", url.PathEscape(conversationID))
+	if err := s.client.Do(ctx, "GET", path, nil, nil, &conversation); err != nil {
+		return nil, err
+	}
+	return &conversation, nil
+}
+
+func (s *httpDirectMessageService) Members(ctx context.Context, conversationID string) ([]DirectConversationMember, error) {
+	if strings.TrimSpace(conversationID) == "" {
+		return nil, errors.New("conversation ID is required")
+	}
+	path := fmt.Sprintf("/api/v1/dm/conversations/%s/members", url.PathEscape(conversationID))
+	var members []DirectConversationMember
+	if err := s.client.Do(ctx, "GET", path, nil, nil, &members); err != nil {
+		return nil, err
+	}
+	if members == nil {
+		members = []DirectConversationMember{}
+	}
+	return members, nil
+}
+
+func (s *httpDirectMessageService) Messages(ctx context.Context, conversationID string, limit, offset int) ([]DirectMessage, error) {
+	if strings.TrimSpace(conversationID) == "" {
+		return nil, errors.New("conversation ID is required")
+	}
+	q := url.Values{}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	if offset > 0 {
+		q.Set("offset", strconv.Itoa(offset))
+	}
+	path := fmt.Sprintf("/api/v1/dm/conversations/%s/messages", url.PathEscape(conversationID))
+	var messages []DirectMessage
+	if err := s.client.Do(ctx, "GET", path, q, nil, &messages); err != nil {
+		return nil, err
+	}
+	if messages == nil {
+		messages = []DirectMessage{}
+	}
+	return messages, nil
+}
+
+func (s *httpDirectMessageService) Send(ctx context.Context, conversationID, body string) (*DirectMessage, error) {
+	if strings.TrimSpace(conversationID) == "" {
+		return nil, errors.New("conversation ID is required")
+	}
+	if strings.TrimSpace(body) == "" {
+		return nil, errors.New("message body is required")
+	}
+	path := fmt.Sprintf("/api/v1/dm/conversations/%s/messages", url.PathEscape(conversationID))
+	var message DirectMessage
+	if err := s.client.Do(ctx, "POST", path, nil, map[string]string{"content": body}, &message); err != nil {
+		return nil, err
+	}
+	return &message, nil
+}
+
+func (s *httpDirectMessageService) MarkRead(ctx context.Context, conversationID, messageID string) (*DirectConversationMember, error) {
+	if strings.TrimSpace(conversationID) == "" {
+		return nil, errors.New("conversation ID is required")
+	}
+	if strings.TrimSpace(messageID) == "" {
+		return nil, errors.New("message ID is required")
+	}
+	path := fmt.Sprintf("/api/v1/dm/conversations/%s/messages/%s/read", url.PathEscape(conversationID), url.PathEscape(messageID))
+	var member DirectConversationMember
+	if err := s.client.Do(ctx, "POST", path, nil, nil, &member); err != nil {
+		return nil, err
+	}
+	return &member, nil
+}
+
 func newHTTPServices(client *Client) Services {
 	status := ServiceStatus{
 		Configured:    client != nil,
@@ -1041,16 +1152,17 @@ func newHTTPServices(client *Client) Services {
 		status.Detail = ErrNotConfigured.Error()
 	}
 	return Services{
-		Auth:          &httpAuthService{client: client},
-		Workspaces:    &httpWorkspaceService{client: client},
-		Tasks:         &httpTaskService{client: client},
-		Epics:         &httpEpicService{client: client},
-		UserStories:   &httpUserStoryService{client: client},
-		Sprints:       &httpSprintService{client: client},
-		Notifications: &httpNotificationService{client: client},
-		Activity:      &httpActivityService{client: client},
-		Chat:          &httpChatService{client: client},
-		Client:        client,
-		Status:        status,
+		Auth:           &httpAuthService{client: client},
+		Workspaces:     &httpWorkspaceService{client: client},
+		Tasks:          &httpTaskService{client: client},
+		Epics:          &httpEpicService{client: client},
+		UserStories:    &httpUserStoryService{client: client},
+		Sprints:        &httpSprintService{client: client},
+		Notifications:  &httpNotificationService{client: client},
+		Activity:       &httpActivityService{client: client},
+		Chat:           &httpChatService{client: client},
+		DirectMessages: &httpDirectMessageService{client: client},
+		Client:         client,
+		Status:         status,
 	}
 }

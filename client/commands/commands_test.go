@@ -101,7 +101,7 @@ func TestRootHelpListsEveryCommandGroup(t *testing.T) {
 	}
 	commands := []string{
 		"login", "register", "logout", "dashboard", "workspace", "task", "board",
-		"sprint", "epic", "notifications", "activity", "chat", "profile",
+		"sprint", "epic", "notifications", "activity", "chat", "dm", "profile",
 		"settings", "setup", "doctor", "version",
 	}
 	for _, name := range commands {
@@ -120,6 +120,7 @@ func TestSubcommandHelpIsAvailable(t *testing.T) {
 		{"sprint", "--help"},
 		{"notifications", "--help"},
 		{"chat", "--help"},
+		{"dm", "--help"},
 	} {
 		out, err := exec(t, app, dir, args...)
 		if err != nil {
