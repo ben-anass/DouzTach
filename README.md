@@ -330,7 +330,7 @@ Responsible for database architecture and core collaboration features.
 - Scrum workflows. 
 - Real-time chat.
 - Notifications system.  
-- Activity tracking. 
+- Activity tracking.  
 
 ---
 
