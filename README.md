@@ -329,7 +329,7 @@ Responsible for database architecture and core collaboration features.
 - Tasks and epics management.
 - Scrum workflows. 
 - Real-time chat.
-- Notifications system.
+- Notifications system.  
 - Activity tracking. 
 
 ---
