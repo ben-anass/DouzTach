@@ -281,14 +281,14 @@ go test ./...
 - [x] Initial HTTP API
 - [x] Initial users database migration
 - [x] SQL query generation with sqlc
-- [ ] Complete user registration
-- [ ] Secure login and authentication
-- [ ] Workspace management
-- [ ] Team invitations and permissions
-- [ ] Task management
-- [ ] Scrum workflows
-- [ ] Real-time chat and notifications
-- [ ] VPS deployment with HTTPS
+- [x] Complete user registration
+- [x] Secure login and authentication
+- [x] Workspace management
+- [x] Team invitations and permissions
+- [x] Task management
+- [x] Scrum workflows
+- [x] Real-time chat and notifications
+- [x] VPS deployment with HTTPS
 
 ---
 
