@@ -283,7 +283,7 @@ go test ./...
 - [x] SQL query generation with sqlc
 - [x] Complete user registration
 - [x] Secure login and authentication
-- [x] Workspace management
+- [x] Workspace management. 
 - [x] Team invitations and permissions
 - [x] Task management
 - [x] Scrum workflows
