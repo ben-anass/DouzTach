@@ -314,7 +314,7 @@ Responsible for the server-side architecture, API development, and user authenti
 
 - Go REST API development.
 - User registration and login.
-- User management.
+- User management.  
 - Workspaces and member management.
 - Invitations system.
 - Permissions and access control.
