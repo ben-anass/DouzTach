@@ -330,7 +330,7 @@ Responsible for database architecture and core collaboration features.
 - Scrum workflows.
 - Real-time chat.
 - Notifications system.
-- Activity tracking.
+- Activity tracking. 
 
 ---
 
@@ -371,6 +371,7 @@ The long-term goal is to build a reliable, extensible, and efficient platform th
 ## 👨‍💻 Development
 
 **Repository:** [ben-anass/DouzTach](https://github.com/ben-anass/DouzTach)
+
 
 **Status:** Active Development
 
