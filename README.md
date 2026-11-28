@@ -325,9 +325,9 @@ Responsible for the server-side architecture, API development, and user authenti
 Responsible for database architecture and core collaboration features.
 
 - PostgreSQL database management.
-- Database schema and migrations.
+- Database schema and migrations. 
 - Tasks and epics management.
-- Scrum workflows.
+- Scrum workflows. 
 - Real-time chat.
 - Notifications system.
 - Activity tracking. 
