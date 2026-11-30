@@ -12,12 +12,8 @@ import (
 
 	"github.com/ben-anass/DouzTach/client/commands"
 	"github.com/ben-anass/DouzTach/client/terminal/styles"
+	"github.com/ben-anass/DouzTach/internal/version"
 )
-
-// version is the client version. Release builds override it with
-//
-//	go build -ldflags "-X main.version=1.2.3" ./cmd/client
-var version = "0.1.0"
 
 func main() {
 	// Ctrl+C interrupts a running request or prompt instead of killing the
@@ -25,7 +21,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := commands.Execute(ctx, version); err != nil {
+	if err := commands.Execute(ctx, version.Version); err != nil {
 		commands.ReportError(os.Stderr, styles.New(styles.DetectNoColor()), err)
 		os.Exit(commands.ExitCode(err))
 	}
