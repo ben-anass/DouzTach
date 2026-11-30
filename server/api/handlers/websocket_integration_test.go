@@ -4,21 +4,25 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/ben-anass/DouzTach/internal/auth"
 	"github.com/ben-anass/DouzTach/internal/database"
+	"github.com/ben-anass/DouzTach/internal/repository"
 	"github.com/ben-anass/DouzTach/server/chat"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/joho/godotenv"
+	"github.com/jackc/pgx/v5/pgtype"
 	"golang.org/x/net/websocket"
 )
 
@@ -261,6 +265,294 @@ func TestWebSocketHTTPIntegration(t *testing.T) {
 		conn.Close()
 		t.Fatal("connection unexpectedly succeeded after server shutdown")
 	}
+}
+
+func TestDirectMessageWebSocketPostgresIntegration(t *testing.T) {
+	if os.Getenv("DOUZTACH_DM_WEBSOCKET_E2E") != "1" {
+		t.Skip("set DOUZTACH_DM_WEBSOCKET_E2E=1 to run against an isolated PostgreSQL test database")
+	}
+	if !strings.HasPrefix(os.Getenv("POSTGRES_DB"), "douztach_e2e_") {
+		t.Fatal("direct-message WebSocket integration requires an isolated POSTGRES_DB named douztach_e2e_*")
+	}
+	if err := godotenv.Load(filepath.Join("..", "..", "..", ".env")); err != nil && os.Getenv("POSTGRES_USER") == "" {
+		t.Fatalf("load test database environment: %v", err)
+	}
+
+	secret := os.Getenv("JWT_SECRET")
+	if secret == "" {
+		t.Fatal("JWT_SECRET is required for direct-message WebSocket integration")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := database.NewPool(ctx)
+	if err != nil {
+		t.Fatalf("connect isolated database: %v", err)
+	}
+	defer pool.Close()
+
+	q := repository.New(pool)
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	createUser := func(role string) pgtype.UUID {
+		t.Helper()
+		user, err := q.CreateUser(ctx, repository.CreateUserParams{
+			Username:         role + suffix,
+			Nickname:         role + " Direct Message WebSocket",
+			Email:            role + "-" + suffix + "@example.test",
+			PasswordHash:     "integration-test-only",
+			FavoriteLanguage: pgtype.Text{String: "Go", Valid: true},
+		})
+		if err != nil {
+			t.Fatalf("create %s user: %v", role, err)
+		}
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), "DELETE FROM users WHERE id = $1", user.ID)
+		})
+		return user.ID
+	}
+	actorID := createUser("dmwsactor")
+	recipientID := createUser("dmwsrecipient")
+	outsideID := createUser("dmwsoutside")
+
+	chatService := chat.NewService(pool)
+	conversation, err := chatService.OpenDirectConversation(ctx, actorID, recipientID, pgtype.UUID{})
+	if err != nil {
+		t.Fatalf("open direct conversation: %v", err)
+	}
+
+	jwtService := auth.NewJWTService(secret)
+	actorToken, err := jwtService.GenerateToken(actorID.String())
+	if err != nil {
+		t.Fatalf("generate actor token: %v", err)
+	}
+	recipientToken, err := jwtService.GenerateToken(recipientID.String())
+	if err != nil {
+		t.Fatalf("generate recipient token: %v", err)
+	}
+	outsideToken, err := jwtService.GenerateToken(outsideID.String())
+	if err != nil {
+		t.Fatalf("generate outsider token: %v", err)
+	}
+
+	handler := NewChatHandler(chatService)
+	router := chi.NewRouter()
+	router.Use(jwtService.Middleware)
+	router.Handle("/api/v1/dm/ws", handler.DirectMessageWebSocketHandler())
+	router.Get("/api/v1/dm/conversations/{conversationID}", handler.GetDirectConversation)
+	router.Get("/api/v1/dm/conversations/{conversationID}/messages", handler.ListDirectMessages)
+	router.Post("/api/v1/dm/conversations/{conversationID}/messages", handler.SendDirectMessage)
+	server := httptest.NewServer(router)
+	defer server.Close()
+	defer handler.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") +
+		"/api/v1/dm/ws?conversation_id=" + url.QueryEscape(conversation.ID.String())
+	dial := func(token string, includeToken bool) (*websocket.Conn, error) {
+		parsed, err := url.Parse(wsURL)
+		if err != nil {
+			return nil, err
+		}
+		origin, err := url.Parse(server.URL)
+		if err != nil {
+			return nil, err
+		}
+		config, err := websocket.NewConfig(parsed.String(), origin.String())
+		if err != nil {
+			return nil, err
+		}
+		if includeToken {
+			config.Header.Set("Authorization", "Bearer "+token)
+		}
+		return websocket.DialConfig(config)
+	}
+	assertRejectedHandshake := func(token string, includeToken bool) {
+		t.Helper()
+		conn, err := dial(token, includeToken)
+		if err == nil {
+			conn.Close()
+			t.Fatal("unauthenticated WebSocket handshake unexpectedly succeeded")
+		}
+	}
+	assertRejectedHandshake("", false)
+	assertRejectedHandshake("invalid-token", true)
+	expired, err := jwt.NewWithClaims(jwt.SigningMethodHS256, auth.Claims{
+		UserID: actorID.String(),
+		RegisteredClaims: jwt.RegisteredClaims{
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Minute)),
+		},
+	}).SignedString([]byte(secret))
+	if err != nil {
+		t.Fatalf("sign expired token: %v", err)
+	}
+	assertRejectedHandshake(expired, true)
+
+	assertClosedAfterUpgrade := func(token, roomID string) {
+		t.Helper()
+		conn, err := dial(token, true)
+		if err != nil {
+			t.Fatalf("WebSocket handshake before application authorization: %v", err)
+		}
+		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+		var ignored map[string]interface{}
+		if err := websocket.JSON.Receive(conn, &ignored); err == nil {
+			t.Fatal("unauthorized WebSocket remained connected")
+		}
+		conn.Close()
+		if hasSubscriber(handler.hub, roomID) {
+			t.Fatalf("unauthorized client was registered in room %s", roomID)
+		}
+	}
+	roomID := "dm:" + conversation.ID.String()
+	assertClosedAfterUpgrade(outsideToken, roomID)
+
+	unknownConversationURL := wsURL[:strings.LastIndex(wsURL, "=")+1] +
+		url.QueryEscape("00000000-0000-0000-0000-000000000099")
+	wsURL = unknownConversationURL
+	assertClosedAfterUpgrade(actorToken, "dm:00000000-0000-0000-0000-000000000099")
+	wsURL = "ws" + strings.TrimPrefix(server.URL, "http") +
+		"/api/v1/dm/ws?conversation_id=" + url.QueryEscape(conversation.ID.String())
+
+	for _, path := range []string{
+		"/api/v1/dm/conversations/" + conversation.ID.String(),
+		"/api/v1/dm/conversations/" + conversation.ID.String() + "/messages",
+	} {
+		req, err := http.NewRequest(http.MethodGet, server.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+outsideToken)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("unauthorized GET %s: %v", path, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("unauthorized GET %s status = %d, want %d", path, resp.StatusCode, http.StatusForbidden)
+		}
+	}
+
+	actorConn, err := dial(actorToken, true)
+	if err != nil {
+		t.Fatalf("connect authorized actor: %v", err)
+	}
+	defer actorConn.Close()
+	recipientConn, err := dial(recipientToken, true)
+	if err != nil {
+		t.Fatalf("connect authorized recipient: %v", err)
+	}
+	defer recipientConn.Close()
+	if !waitForSubscribers(handler.hub, roomID, 2) {
+		t.Fatal("both conversation participants were not registered")
+	}
+
+	postMessage := func(content string) {
+		t.Helper()
+		body, err := json.Marshal(map[string]string{"content": content})
+		if err != nil {
+			t.Fatalf("marshal direct message: %v", err)
+		}
+		req, err := http.NewRequest(http.MethodPost,
+			server.URL+"/api/v1/dm/conversations/"+conversation.ID.String()+"/messages",
+			bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+actorToken)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("send direct message: %v", err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("send direct message status = %d, want %d", resp.StatusCode, http.StatusCreated)
+		}
+	}
+	type directMessage struct {
+		Content string `json:"content"`
+	}
+	postMessage("authorized direct delivery")
+	for i, conn := range []*websocket.Conn{actorConn, recipientConn} {
+		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+		var got directMessage
+		if err := websocket.JSON.Receive(conn, &got); err != nil {
+			t.Fatalf("participant %d receive: %v", i+1, err)
+		}
+		if got.Content != "authorized direct delivery" {
+			t.Fatalf("participant %d received %q", i+1, got.Content)
+		}
+	}
+
+	const broadcasts = 12
+	var wg sync.WaitGroup
+	for i := 0; i < broadcasts; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			handler.hub.Broadcast(roomID, map[string]string{"content": fmt.Sprintf("concurrent-%d", i)})
+		}(i)
+	}
+	wg.Wait()
+	for i, conn := range []*websocket.Conn{actorConn, recipientConn} {
+		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+		received := make(map[string]bool, broadcasts)
+		for n := 0; n < broadcasts; n++ {
+			var got directMessage
+			if err := websocket.JSON.Receive(conn, &got); err != nil {
+				t.Fatalf("participant %d concurrent receive %d: %v", i+1, n+1, err)
+			}
+			received[got.Content] = true
+		}
+		if len(received) != broadcasts {
+			t.Fatalf("participant %d received %d distinct concurrent broadcasts, want %d", i+1, len(received), broadcasts)
+		}
+	}
+
+	actorConn.Close()
+	if !waitForSubscribers(handler.hub, roomID, 1) {
+		t.Fatal("actor disconnect did not clean up its subscription")
+	}
+	reconnected, err := dial(actorToken, true)
+	if err != nil {
+		t.Fatalf("reconnect actor: %v", err)
+	}
+	defer reconnected.Close()
+	if !waitForSubscribers(handler.hub, roomID, 2) {
+		t.Fatal("reconnected actor was not registered")
+	}
+	postMessage("reconnect direct delivery")
+	for i, conn := range []*websocket.Conn{recipientConn, reconnected} {
+		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+		var got directMessage
+		if err := websocket.JSON.Receive(conn, &got); err != nil {
+			t.Fatalf("reconnected participant %d receive: %v", i+1, err)
+		}
+		if got.Content != "reconnect direct delivery" {
+			t.Fatalf("reconnected participant %d received %q", i+1, got.Content)
+		}
+	}
+
+	recipientConn.Close()
+	reconnected.Close()
+	if !waitForSubscribers(handler.hub, roomID, 0) {
+		t.Fatal("disconnect cleanup left direct-message subscribers registered")
+	}
+	shutdownConn, err := dial(actorToken, true)
+	if err != nil {
+		t.Fatalf("connect before direct-message handler shutdown: %v", err)
+	}
+	if !waitForSubscribers(handler.hub, roomID, 1) {
+		t.Fatal("shutdown client was not registered")
+	}
+	handler.Close()
+	if !waitForSubscribers(handler.hub, roomID, 0) {
+		t.Fatal("direct-message handler shutdown left subscribers registered")
+	}
+	_ = shutdownConn.SetDeadline(time.Now().Add(2 * time.Second))
+	var ignored map[string]interface{}
+	if err := websocket.JSON.Receive(shutdownConn, &ignored); err == nil {
+		t.Fatal("direct-message handler shutdown left its WebSocket connected")
+	}
+	shutdownConn.Close()
 }
 
 func hasSubscriber(hub *ChatHub, channelID string) bool {
