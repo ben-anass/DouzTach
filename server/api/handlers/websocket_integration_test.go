@@ -21,8 +21,8 @@ import (
 	"github.com/ben-anass/DouzTach/server/chat"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/joho/godotenv"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/joho/godotenv"
 	"golang.org/x/net/websocket"
 )
 

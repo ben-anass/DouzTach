@@ -63,7 +63,49 @@ func TestDirectMessagingPostgresIntegration(t *testing.T) {
 	actorID := createUser("dmactor")
 	recipientID := createUser("dmrecipient")
 	outsideID := createUser("dmoutside")
+	rollbackActorID := createUser("dmrollbackactor")
+	rollbackRecipientID := createUser("dmrollbackrecipient")
 	service := chat.NewService(pool)
+
+	functionName := "reject_dm_member_" + suffix
+	triggerName := "reject_dm_member_" + suffix
+	_, err = pool.Exec(ctx, fmt.Sprintf(`
+CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.user_id = '%s'::uuid THEN
+        RAISE EXCEPTION 'injected direct conversation membership failure';
+    END IF;
+    RETURN NEW;
+END
+$$`, functionName, rollbackRecipientID.String()))
+	if err != nil {
+		t.Fatalf("create rollback-test trigger function: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(),
+			fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON direct_conversation_members", triggerName))
+		_, _ = pool.Exec(context.Background(), fmt.Sprintf("DROP FUNCTION IF EXISTS %s()", functionName))
+	})
+	if _, err := pool.Exec(ctx, fmt.Sprintf(
+		"CREATE TRIGGER %s BEFORE INSERT ON direct_conversation_members FOR EACH ROW EXECUTE FUNCTION %s()",
+		triggerName, functionName,
+	)); err != nil {
+		t.Fatalf("create rollback-test trigger: %v", err)
+	}
+	var conversationCountBefore int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM direct_conversations").Scan(&conversationCountBefore); err != nil {
+		t.Fatalf("count conversations before rollback test: %v", err)
+	}
+	if _, err := service.OpenDirectConversation(ctx, rollbackActorID, rollbackRecipientID, pgtype.UUID{}); err == nil {
+		t.Fatal("OpenDirectConversation() unexpectedly succeeded after injected member insert failure")
+	}
+	var conversationCountAfter int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM direct_conversations").Scan(&conversationCountAfter); err != nil {
+		t.Fatalf("count conversations after rollback test: %v", err)
+	}
+	if conversationCountAfter != conversationCountBefore {
+		t.Fatalf("failed conversation creation left %d conversations; count before was %d", conversationCountAfter, conversationCountBefore)
+	}
 
 	const attempts = 8
 	results := make(chan repository.DirectConversation, attempts)
