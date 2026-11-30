@@ -115,6 +115,17 @@ func TestCLIRealWorkflowPostgresIntegration(t *testing.T) {
 	run(memberConfig, "", "workspace", "accept-invitation", invitationToken)
 	run(memberConfig, "", "workspace", "switch", workspaceID)
 
+	conversationOutput := run(ownerConfig, "", "dm", "open", memberID)
+	requireOutput(t, conversationOutput, "Conversation")
+	conversationID := firstUUID(t, conversationOutput, "direct conversation")
+	run(ownerConfig, "", "dm", "conversations")
+	run(ownerConfig, "", "dm", "members", conversationID)
+	dmSendOutput := run(ownerConfig, "", "dm", "send", conversationID, "--message", "CLI direct message")
+	requireOutput(t, dmSendOutput, "Sent direct message")
+	messageID := firstUUID(t, dmSendOutput, "direct message")
+	run(memberConfig, "", "dm", "messages", conversationID)
+	run(memberConfig, "", "dm", "read", conversationID, messageID)
+
 	epicOutput := run(ownerConfig, "", "epic", "create", "--title", "CLI Epic "+suffix)
 	epicID := firstUUID(t, epicOutput, "epic")
 	run(ownerConfig, "", "epic", "list")

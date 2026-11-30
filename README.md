@@ -239,6 +239,12 @@ Generate database code:
 sqlc generate
 ```
 
+The repository is generated with SQLC v1.31.1. Install that pinned version with:
+
+```bash
+go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+```
+
 Generated files are stored in:
 
 ```text

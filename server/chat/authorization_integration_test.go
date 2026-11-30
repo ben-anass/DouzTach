@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +20,121 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/joho/godotenv"
 )
+
+func TestDirectMessagingPostgresIntegration(t *testing.T) {
+	if os.Getenv("DOUZTACH_ROLE_E2E") != "1" {
+		t.Skip("set DOUZTACH_ROLE_E2E=1 to run against an isolated PostgreSQL database")
+	}
+	if !strings.HasPrefix(os.Getenv("POSTGRES_DB"), "douztach_e2e_") {
+		t.Fatal("direct-message integration tests require an isolated POSTGRES_DB named douztach_e2e_*")
+	}
+	if err := godotenv.Load(filepath.Join("..", "..", ".env")); err != nil && os.Getenv("POSTGRES_USER") == "" {
+		t.Fatalf("load test database environment: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := database.NewPool(ctx)
+	if err != nil {
+		t.Fatalf("connect isolated database: %v", err)
+	}
+	defer pool.Close()
+	q := repository.New(pool)
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	createUser := func(role string) pgtype.UUID {
+		t.Helper()
+		user, err := q.CreateUser(ctx, repository.CreateUserParams{
+			Username:         role + suffix,
+			Nickname:         role + " Direct Message Test",
+			Email:            role + "-" + suffix + "@example.test",
+			PasswordHash:     "integration-test-only",
+			FavoriteLanguage: pgtype.Text{String: "Go", Valid: true},
+		})
+		if err != nil {
+			t.Fatalf("create %s user: %v", role, err)
+		}
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), "DELETE FROM users WHERE id = $1", user.ID)
+		})
+		return user.ID
+	}
+
+	actorID := createUser("dmactor")
+	recipientID := createUser("dmrecipient")
+	outsideID := createUser("dmoutside")
+	service := chat.NewService(pool)
+
+	const attempts = 8
+	results := make(chan repository.DirectConversation, attempts)
+	errorsCh := make(chan error, attempts)
+	var wg sync.WaitGroup
+	for i := 0; i < attempts; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			conversation, err := service.OpenDirectConversation(ctx, actorID, recipientID, pgtype.UUID{})
+			if err != nil {
+				errorsCh <- err
+				return
+			}
+			results <- conversation
+		}()
+	}
+	wg.Wait()
+	close(results)
+	close(errorsCh)
+	for err := range errorsCh {
+		t.Fatalf("concurrent OpenDirectConversation(): %v", err)
+	}
+
+	conversationID := pgtype.UUID{}
+	for conversation := range results {
+		if !conversationID.Valid {
+			conversationID = conversation.ID
+			continue
+		}
+		if conversation.ID != conversationID {
+			t.Fatalf("concurrent open returned conversation IDs %s and %s", conversationID, conversation.ID)
+		}
+	}
+	if !conversationID.Valid {
+		t.Fatal("OpenDirectConversation() did not return a conversation")
+	}
+
+	conversation, err := service.GetDirectConversation(ctx, conversationID, actorID)
+	if err != nil {
+		t.Fatalf("get direct conversation: %v", err)
+	}
+	if conversation.ID != conversationID {
+		t.Fatalf("conversation ID = %s, want %s", conversation.ID, conversationID)
+	}
+	members, err := service.ListDirectConversationMembers(ctx, conversationID, actorID)
+	if err != nil {
+		t.Fatalf("list direct conversation members: %v", err)
+	}
+	if len(members) != 2 {
+		t.Fatalf("conversation member count = %d, want 2", len(members))
+	}
+
+	message, err := service.SendDirectMessage(ctx, conversationID, actorID, "hello from integration test")
+	if err != nil {
+		t.Fatalf("send direct message: %v", err)
+	}
+	messages, err := service.ListDirectMessages(ctx, conversationID, recipientID, 50, 0)
+	if err != nil {
+		t.Fatalf("recipient list direct messages: %v", err)
+	}
+	if len(messages) != 1 || messages[0].ID != message.ID {
+		t.Fatalf("recipient received messages = %+v, want message %s", messages, message.ID)
+	}
+	if _, err := service.ListDirectMessages(ctx, conversationID, outsideID, 50, 0); !errors.Is(err, activity.ErrNotMember) {
+		t.Fatalf("outside ListDirectMessages() error = %v, want not-member denial", err)
+	}
+	if _, err := service.MarkDirectMessageRead(ctx, conversationID, recipientID, message.ID); err != nil {
+		t.Fatalf("mark direct message read: %v", err)
+	}
+}
 
 func TestWorkspaceWritersOnlyPostgresIntegration(t *testing.T) {
 	if os.Getenv("DOUZTACH_ROLE_E2E") != "1" {
