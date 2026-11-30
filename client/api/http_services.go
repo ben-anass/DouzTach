@@ -162,6 +162,77 @@ func (s *httpWorkspaceService) Create(ctx context.Context, req CreateWorkspaceRe
 	}, nil
 }
 
+func (s *httpWorkspaceService) Get(ctx context.Context, workspaceID string) (*Workspace, error) {
+	var resp struct {
+		Workspace struct {
+			ID          string `json:"id"`
+			Nickname    string `json:"nickname"`
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Kind        string `json:"kind"`
+			Theme       string `json:"theme"`
+			AccentColor string `json:"accent_color"`
+		} `json:"workspace"`
+	}
+	path := fmt.Sprintf("/api/v1/workspaces/%s", workspaceID)
+	if err := s.client.Do(ctx, "GET", path, nil, nil, &resp); err != nil {
+		return nil, err
+	}
+	return &Workspace{
+		ID:          resp.Workspace.ID,
+		Nickname:    resp.Workspace.Nickname,
+		Name:        resp.Workspace.Name,
+		Description: resp.Workspace.Description,
+		Kind:        resp.Workspace.Kind,
+		Theme:       resp.Workspace.Theme,
+		AccentColor: resp.Workspace.AccentColor,
+	}, nil
+}
+
+func (s *httpWorkspaceService) Update(ctx context.Context, workspaceID string, req UpdateWorkspaceRequest) (*Workspace, error) {
+	body := map[string]string{
+		"name":         req.Name,
+		"nickname":     req.Nickname,
+		"description":  req.Description,
+		"theme":        req.Theme,
+		"accent_color": req.AccentColor,
+	}
+	var resp struct {
+		Workspace struct {
+			ID          string `json:"id"`
+			Nickname    string `json:"nickname"`
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Kind        string `json:"kind"`
+			Theme       string `json:"theme"`
+			AccentColor string `json:"accent_color"`
+		} `json:"workspace"`
+	}
+	path := fmt.Sprintf("/api/v1/workspaces/%s", workspaceID)
+	if err := s.client.Do(ctx, "PUT", path, nil, body, &resp); err != nil {
+		return nil, err
+	}
+	return &Workspace{
+		ID:          resp.Workspace.ID,
+		Nickname:    resp.Workspace.Nickname,
+		Name:        resp.Workspace.Name,
+		Description: resp.Workspace.Description,
+		Kind:        resp.Workspace.Kind,
+		Theme:       resp.Workspace.Theme,
+		AccentColor: resp.Workspace.AccentColor,
+	}, nil
+}
+
+func (s *httpWorkspaceService) Delete(ctx context.Context, workspaceID string) error {
+	path := fmt.Sprintf("/api/v1/workspaces/%s", workspaceID)
+	return s.client.Do(ctx, "DELETE", path, nil, nil, nil)
+}
+
+func (s *httpWorkspaceService) Leave(ctx context.Context, workspaceID string) error {
+	path := fmt.Sprintf("/api/v1/workspaces/%s/leave", workspaceID)
+	return s.client.Do(ctx, "DELETE", path, nil, nil, nil)
+}
+
 func (s *httpWorkspaceService) Members(ctx context.Context, workspaceID string) ([]Member, error) {
 	var resp struct {
 		Members []struct {
@@ -187,6 +258,24 @@ func (s *httpWorkspaceService) Members(ctx context.Context, workspaceID string) 
 		})
 	}
 	return members, nil
+}
+
+func (s *httpWorkspaceService) ChangeMemberRole(ctx context.Context, workspaceID, userID, role string) (*Member, error) {
+	body := map[string]string{"role": role}
+	var resp struct {
+		Member struct {
+			UserID string `json:"user_id"`
+			Role   string `json:"role"`
+		} `json:"member"`
+	}
+	path := fmt.Sprintf("/api/v1/workspaces/%s/members/%s/role", workspaceID, userID)
+	if err := s.client.Do(ctx, "PATCH", path, nil, body, &resp); err != nil {
+		return nil, err
+	}
+	return &Member{
+		User: User{ID: resp.Member.UserID},
+		Role: resp.Member.Role,
+	}, nil
 }
 
 func (s *httpWorkspaceService) CreateInvitation(ctx context.Context, workspaceID, email, role string) (*WorkspaceInvitation, error) {

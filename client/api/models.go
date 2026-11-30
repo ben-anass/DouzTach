@@ -199,8 +199,12 @@ func (u User) DisplayName() string {
 // Workspace is a personal or team workspace.
 type Workspace struct {
 	ID          string
+	Nickname    string
 	Name        string
 	Description string
+	Kind        string
+	Theme       string
+	AccentColor string
 	Role        string
 	MemberCount int
 	CreatedAt   time.Time

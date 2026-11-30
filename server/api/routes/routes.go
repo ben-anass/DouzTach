@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/ben-anass/DouzTach/internal/auth"
+	"github.com/ben-anass/DouzTach/internal/version"
 	"github.com/ben-anass/DouzTach/server/api/handlers"
 	"github.com/ben-anass/DouzTach/server/users"
 	"github.com/go-chi/chi/v5"
@@ -164,7 +165,7 @@ func homeHandler(w http.ResponseWriter, r *http.Request) {
 	response := map[string]string{
 		"app":     "DouzTach",
 		"message": "Welcome to DouzTach API",
-		"version": "0.1.0",
+		"version": version.Version,
 	}
 
 	json.NewEncoder(w).Encode(response)

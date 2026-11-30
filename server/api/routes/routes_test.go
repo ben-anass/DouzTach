@@ -1,14 +1,30 @@
 package routes
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/ben-anass/DouzTach/internal/auth"
+	"github.com/ben-anass/DouzTach/internal/version"
 	"github.com/ben-anass/DouzTach/server/api/handlers"
 	"github.com/ben-anass/DouzTach/server/users"
 )
+
+func TestAPIHomeReportsSharedApplicationVersion(t *testing.T) {
+	response := httptest.NewRecorder()
+	homeHandler(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	var body struct {
+		Version string `json:"version"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode home response: %v", err)
+	}
+	if body.Version != version.Version {
+		t.Fatalf("API version = %q, want %q", body.Version, version.Version)
+	}
+}
 
 func TestProtectedScrumRoutesRejectMissingAuth(t *testing.T) {
 	jwtService := auth.NewJWTService("test-secret-key-that-is-at-least-32-bytes")

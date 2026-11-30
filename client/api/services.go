@@ -35,6 +35,14 @@ type CreateWorkspaceRequest struct {
 	Description string
 }
 
+type UpdateWorkspaceRequest struct {
+	Name        string
+	Nickname    string
+	Description string
+	Theme       string
+	AccentColor string
+}
+
 // CreateUserStoryRequest is the JSON contract for user-story mutations.
 type CreateUserStoryRequest struct {
 	EpicID             string
@@ -100,11 +108,16 @@ type AuthService interface {
 	Profile(ctx context.Context) (*User, error)
 }
 
-// WorkspaceService covers workspace discovery and creation.
+// WorkspaceService covers workspace management, membership, and invitations.
 type WorkspaceService interface {
 	List(ctx context.Context) ([]Workspace, error)
 	Create(ctx context.Context, req CreateWorkspaceRequest) (*Workspace, error)
+	Get(ctx context.Context, workspaceID string) (*Workspace, error)
+	Update(ctx context.Context, workspaceID string, req UpdateWorkspaceRequest) (*Workspace, error)
+	Delete(ctx context.Context, workspaceID string) error
+	Leave(ctx context.Context, workspaceID string) error
 	Members(ctx context.Context, workspaceID string) ([]Member, error)
+	ChangeMemberRole(ctx context.Context, workspaceID, userID, role string) (*Member, error)
 	CreateInvitation(ctx context.Context, workspaceID, email, role string) (*WorkspaceInvitation, error)
 	AcceptInvitation(ctx context.Context, token string) error
 }
@@ -352,8 +365,28 @@ func (pendingWorkspaces) Create(context.Context, CreateWorkspaceRequest) (*Works
 	return nil, pendingError("create workspace")
 }
 
+func (pendingWorkspaces) Get(context.Context, string) (*Workspace, error) {
+	return nil, pendingError("get workspace")
+}
+
+func (pendingWorkspaces) Update(context.Context, string, UpdateWorkspaceRequest) (*Workspace, error) {
+	return nil, pendingError("update workspace")
+}
+
+func (pendingWorkspaces) Delete(context.Context, string) error {
+	return pendingError("delete workspace")
+}
+
+func (pendingWorkspaces) Leave(context.Context, string) error {
+	return pendingError("leave workspace")
+}
+
 func (pendingWorkspaces) Members(context.Context, string) ([]Member, error) {
 	return nil, pendingError("list workspace members")
+}
+
+func (pendingWorkspaces) ChangeMemberRole(context.Context, string, string, string) (*Member, error) {
+	return nil, pendingError("change workspace member role")
 }
 
 func (pendingWorkspaces) CreateInvitation(context.Context, string, string, string) (*WorkspaceInvitation, error) {
