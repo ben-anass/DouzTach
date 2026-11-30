@@ -115,6 +115,30 @@ func TestCLIRealWorkflowPostgresIntegration(t *testing.T) {
 	run(memberConfig, "", "workspace", "accept-invitation", invitationToken)
 	run(memberConfig, "", "workspace", "switch", workspaceID)
 
+	var channelID string
+	if err := pool.QueryRow(ctx,
+		"INSERT INTO chat_channels (workspace_id, name, kind) VALUES ($1, $2, 'general') RETURNING id::text",
+		workspaceID, "cli-e2e-"+suffix,
+	).Scan(&channelID); err != nil {
+		t.Fatalf("create workspace chat channel fixture: %v", err)
+	}
+	channelOutput := run(ownerConfig, "", "chat", "channels")
+	requireOutput(t, channelOutput, channelID)
+	chatSendOutput := run(ownerConfig, "", "chat", "send", channelID, "--message", "CLI workspace chat message")
+	requireOutput(t, chatSendOutput, "Message sent")
+	chatMessagesOutput := run(memberConfig, "", "chat", "messages", channelID)
+	requireOutput(t, chatMessagesOutput, "CLI workspace chat message")
+	var persistedChatMessages int
+	if err := pool.QueryRow(ctx,
+		"SELECT count(*) FROM chat_messages WHERE channel_id = $1 AND content = $2",
+		channelID, "CLI workspace chat message",
+	).Scan(&persistedChatMessages); err != nil {
+		t.Fatalf("verify CLI workspace chat message persisted: %v", err)
+	}
+	if persistedChatMessages != 1 {
+		t.Fatalf("persisted CLI chat messages = %d, want 1", persistedChatMessages)
+	}
+
 	conversationOutput := run(ownerConfig, "", "dm", "open", memberID)
 	requireOutput(t, conversationOutput, "Conversation")
 	conversationID := firstUUID(t, conversationOutput, "direct conversation")
