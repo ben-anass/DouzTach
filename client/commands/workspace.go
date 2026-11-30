@@ -14,7 +14,7 @@ import (
 func newWorkspaceCommand(app *App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "workspace",
-		Short: "List, create, and switch workspaces",
+		Short: "Manage, list, and switch workspaces",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if app.Config.WorkspaceID == "" {
@@ -30,10 +30,217 @@ func newWorkspaceCommand(app *App) *cobra.Command {
 		newWorkspaceCreateCommand(app),
 		newWorkspaceSwitchCommand(app),
 		newWorkspaceMembersCommand(app),
+		newWorkspaceUpdateCommand(app),
+		newWorkspaceDeleteCommand(app),
+		newWorkspaceLeaveCommand(app),
+		newWorkspaceSetRoleCommand(app),
 		newWorkspaceInviteCommand(app),
 		newWorkspaceAcceptInvitationCommand(app),
 	)
 	return cmd
+}
+
+func newWorkspaceUpdateCommand(app *App) *cobra.Command {
+	var name, description string
+	cmd := &cobra.Command{
+		Use:   "update",
+		Short: "Update the selected workspace",
+		Long:  "Update the selected workspace. Only owners and administrators may update workspace information.",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := app.requireReady("Workspace update"); err != nil {
+				return err
+			}
+			nameChanged := cmd.Flags().Changed("name")
+			descriptionChanged := cmd.Flags().Changed("description")
+			if !nameChanged && !descriptionChanged {
+				return errors.New("provide at least one of --name or --description")
+			}
+			if nameChanged {
+				if err := validation.WorkspaceName("workspace name", name); err != nil {
+					return err
+				}
+			}
+			if descriptionChanged {
+				if err := validation.Description("description", description); err != nil {
+					return err
+				}
+			}
+			workspaceID, err := app.workspaceID()
+			if err != nil {
+				return err
+			}
+			ctx, cancel := app.requestContext(cmd.Context())
+			defer cancel()
+			workspace, err := app.Services.Workspaces.Get(ctx, workspaceID)
+			if err != nil {
+				return err
+			}
+			if workspace == nil {
+				return errors.New("the backend returned no workspace")
+			}
+			if nameChanged {
+				workspace.Name = strings.TrimSpace(name)
+			}
+			if descriptionChanged {
+				workspace.Description = strings.TrimSpace(description)
+			}
+			updated, err := app.Services.Workspaces.Update(ctx, workspaceID, api.UpdateWorkspaceRequest{
+				Name:        workspace.Name,
+				Nickname:    workspace.Nickname,
+				Description: workspace.Description,
+				Theme:       workspace.Theme,
+				AccentColor: workspace.AccentColor,
+			})
+			if err != nil {
+				return err
+			}
+			if updated == nil {
+				return errors.New("the backend returned no updated workspace")
+			}
+			app.success("Updated workspace %s.", updated.Name)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&name, "name", "", "new workspace name")
+	cmd.Flags().StringVar(&description, "description", "", "new workspace description")
+	return cmd
+}
+
+func newWorkspaceDeleteCommand(app *App) *cobra.Command {
+	var yes bool
+	cmd := &cobra.Command{
+		Use:   "delete",
+		Short: "Soft-delete the selected workspace",
+		Long:  "Soft-delete the selected workspace. Only its owner may delete it; pending invitations are cancelled.",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := app.requireReady("Workspace deletion"); err != nil {
+				return err
+			}
+			workspaceID, err := app.workspaceID()
+			if err != nil {
+				return err
+			}
+			confirmed, err := confirmWorkspaceAction(cmd, app, yes, "Delete workspace", fmt.Sprintf("Delete workspace %s?", workspaceID))
+			if err != nil {
+				return err
+			}
+			if !confirmed {
+				app.muted("Deletion cancelled.")
+				return nil
+			}
+			ctx, cancel := app.requestContext(cmd.Context())
+			defer cancel()
+			if err := app.Services.Workspaces.Delete(ctx, workspaceID); err != nil {
+				return err
+			}
+			if err := clearSelectedWorkspace(app); err != nil {
+				return fmt.Errorf("workspace was deleted, but clearing the selected workspace failed: %w", err)
+			}
+			app.success("Deleted workspace %s.", workspaceID)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&yes, "yes", false, "confirm workspace deletion")
+	return cmd
+}
+
+func newWorkspaceLeaveCommand(app *App) *cobra.Command {
+	var yes bool
+	cmd := &cobra.Command{
+		Use:   "leave",
+		Short: "Leave the selected workspace",
+		Long:  "Remove your membership from the selected workspace. Owners must transfer ownership before leaving.",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := app.requireReady("Leaving a workspace"); err != nil {
+				return err
+			}
+			workspaceID, err := app.workspaceID()
+			if err != nil {
+				return err
+			}
+			confirmed, err := confirmWorkspaceAction(cmd, app, yes, "Leave workspace", fmt.Sprintf("Leave workspace %s?", workspaceID))
+			if err != nil {
+				return err
+			}
+			if !confirmed {
+				app.muted("Leaving workspace cancelled.")
+				return nil
+			}
+			ctx, cancel := app.requestContext(cmd.Context())
+			defer cancel()
+			if err := app.Services.Workspaces.Leave(ctx, workspaceID); err != nil {
+				return err
+			}
+			if err := clearSelectedWorkspace(app); err != nil {
+				return fmt.Errorf("you left the workspace, but clearing the selected workspace failed: %w", err)
+			}
+			app.success("Left workspace %s.", workspaceID)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&yes, "yes", false, "confirm leaving the workspace")
+	return cmd
+}
+
+func newWorkspaceSetRoleCommand(app *App) *cobra.Command {
+	var role string
+	cmd := &cobra.Command{
+		Use:   "set-role <user-id>",
+		Short: "Change a workspace member's role",
+		Long:  "Set a member to admin, member, or viewer. Owners and administrators may change roles subject to backend permission rules.",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := app.requireReady("Workspace member role change"); err != nil {
+				return err
+			}
+			userID := strings.TrimSpace(args[0])
+			if err := validation.ID("user ID", userID); err != nil {
+				return err
+			}
+			validatedRole, err := validation.Enum("role", role, []string{"admin", "member", "viewer"})
+			if err != nil {
+				return err
+			}
+			role = validatedRole
+			workspaceID, err := app.workspaceID()
+			if err != nil {
+				return err
+			}
+			ctx, cancel := app.requestContext(cmd.Context())
+			defer cancel()
+			member, err := app.Services.Workspaces.ChangeMemberRole(ctx, workspaceID, userID, role)
+			if err != nil {
+				return err
+			}
+			if member == nil {
+				return errors.New("the backend returned no updated workspace member")
+			}
+			app.success("Changed member %s to %s.", userID, member.Role)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&role, "role", "", "new role: admin, member, or viewer")
+	return cmd
+}
+
+func confirmWorkspaceAction(cmd *cobra.Command, app *App, yes bool, title, message string) (bool, error) {
+	if yes {
+		return true, nil
+	}
+	if !app.Interactive {
+		return false, fmt.Errorf("refusing to continue without confirmation; re-run with --yes")
+	}
+	confirm := prompts.NewConfirm(app.Styles, title, message)
+	confirm.Destructive = true
+	return prompts.RunConfirm(cmd.Context(), confirm)
+}
+
+func clearSelectedWorkspace(app *App) error {
+	app.Config.WorkspaceID = ""
+	return app.saveConfig()
 }
 
 func newWorkspaceInviteCommand(app *App) *cobra.Command {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/ben-anass/DouzTach/client/config"
 	"github.com/ben-anass/DouzTach/client/terminal/prompts"
 	"github.com/ben-anass/DouzTach/client/validation"
+	"github.com/ben-anass/DouzTach/internal/version"
 	"github.com/spf13/cobra"
 )
 
@@ -73,6 +75,26 @@ func TestVersionCommandReportsBuildInfo(t *testing.T) {
 		t.Fatalf("version: %v", err)
 	}
 	for _, want := range []string{"test-1.2.3", "douztech", "Platform"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("version output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestVersionCommandReportsApplicationVersionAndRuntime(t *testing.T) {
+	app, dir := newTestApp(t)
+	app.Version = version.Version
+	out, err := exec(t, app, dir, "version")
+	if err != nil {
+		t.Fatalf("version: %v", err)
+	}
+	for _, want := range []string{
+		"DouzTach " + version.Version,
+		"Version",
+		version.Version,
+		runtime.Version(),
+		runtime.GOOS + "/" + runtime.GOARCH,
+	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("version output missing %q:\n%s", want, out)
 		}
